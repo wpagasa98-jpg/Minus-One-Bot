@@ -1,0 +1,262 @@
+--===================================================================================--
+--             APEX TIER MASTER KILLER ENGINE v8.0 - DELTA MOBILE EDITION            --
+--          (Direct-Vector Chase, Anti-Stuck, Wiki-Playstyles, Live Status)          --
+--===================================================================================--
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local CoreGui = game:GetService("CoreGui")
+
+-- Global Engine State Toggle
+getgenv().Top1ApexEngine = true
+
+-- Calibration Constants
+local MELEE_HIT_RANGE = 6.5     
+local PREDICTION_FACTOR = 0.45   
+local LOW_HP_THRESHOLD = 35
+local COOLDOWNS = { SkillA = 0, SkillB = 0, SkillC = 0 }
+
+-- Anti-Stuck Tracking Variables
+local lastPosition = Vector3.new(0,0,0)
+local stuckDuration = 0
+
+-- 1. LIVE STATUS UI OVERLAY (Confirms 100% Execution)
+local function createStatusUI()
+    if CoreGui:FindFirstChild("ApexEngineStatus") then
+        CoreGui.ApexEngineStatus:Destroy()
+    end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "ApexEngineStatus"
+    screenGui.Parent = CoreGui
+    
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Parent = screenGui
+    statusLabel.Size = UDim2.new(0, 250, 0, 40)
+    statusLabel.Position = UDim2.new(0.5, -125, 0, 10)
+    statusLabel.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    statusLabel.BorderColor3 = Color3.fromRGB(0, 255, 0)
+    statusLabel.BorderSizePixel = 2
+    statusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+    statusLabel.Font = Enum.Font.Code
+    statusLabel.TextSize = 18
+    statusLabel.Text = "[🟢] APEX ENGINE: ACTIVE"
+    statusLabel.BackgroundTransparency = 0.2
+    
+    -- Draggable functionality for Mobile
+    statusLabel.Active = true
+    statusLabel.Draggable = true
+    
+    return statusLabel
+end
+
+local StatusUI = createStatusUI()
+
+-- 2. ESP SENSE (Red Auras on Targets)
+local function applyKillerSense(targetChar)
+    if targetChar and not targetChar:FindFirstChild("SweatHighlight") then
+        local highlight = Instance.new("Highlight", targetChar)
+        highlight.Name = "SweatHighlight"
+        highlight.FillColor = Color3.fromRGB(255, 0, 0)
+        highlight.FillTransparency = 0.5
+        highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+        highlight.OutlineTransparency = 0
+    end
+end
+
+-- 3. SMART TARGET FINDER (Prioritizes Low HP, then Closest Distance)
+local function getOptimalSurvivor()
+    local myChar = LocalPlayer.Character
+    if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return nil end
+    local myRoot = myChar.HumanoidRootPart
+
+    local bestTarget = nil
+    local shortestDist = math.huge
+    local foundLowHP = false
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local char = player.Character
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            local root = char:FindFirstChild("HumanoidRootPart")
+
+            if humanoid and root and humanoid.Health > 0 and root.Position.Y > -50 then
+                local dist = (myRoot.Position - root.Position).Magnitude
+                local hp = humanoid.Health
+
+                if hp <= LOW_HP_THRESHOLD and dist <= 60 then
+                    if not foundLowHP or dist < shortestDist then
+                        shortestDist = dist
+                        bestTarget = char
+                        foundLowHP = true
+                    end
+                elseif not foundLowHP then
+                    if dist < shortestDist then
+                        shortestDist = dist
+                        bestTarget = char
+                    end
+                end
+            end
+        end
+    end
+    
+    if bestTarget then applyKillerSense(bestTarget) end
+    return bestTarget
+end
+
+-- 4. UNIVERSAL AUTO-STRIKE
+local function executeAttack(targetRoot, distance)
+    local myChar = LocalPlayer.Character
+    if not myChar or distance > MELEE_HIT_RANGE then return end
+
+    local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+    if myRoot then
+        -- Force look at target to guarantee hit registration dot-products
+        myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(targetRoot.Position.X, myRoot.Position.Y, targetRoot.Position.Z))
+    end
+
+    local tool = myChar:FindFirstChildOfClass("Tool")
+    if tool then 
+        tool:Activate() 
+    else
+        pcall(function()
+            local virtualUser = game:GetService("VirtualUser")
+            virtualUser:CaptureController()
+            virtualUser:Button1Down(Vector2.new(0,0))
+        end)
+    end
+end
+
+-- 5. WIKI-ACCURATE ARCHETYPE DETECTOR
+local function getMyKillerType()
+    local char = LocalPlayer.Character
+    if not char then return "Generic" end
+    local name = char.Name:lower()
+    
+    if string.find(name, "slasher") or string.find(name, "jason") or char:FindFirstChild("Machete") then return "Slasher"
+    elseif string.find(name, "c00lkidd") or char:FindFirstChild("Firebrand") then return "C00lkidd"
+    elseif string.find(name, "doe") then return "JohnDoe"
+    elseif string.find(name, "1x1x1x1") or char:FindFirstChild("Venomshank") then return "1x1x1x1"
+    elseif string.find(name, "noli") or char:FindFirstChild("VoidBlade") then return "Noli"
+    elseif string.find(name, "666") or char:FindFirstChild("DemonClaws") then return "Guest666"
+    elseif string.find(name, "nosferatu") or string.find(name, "vampire") or char:FindFirstChild("VampireFangs") then return "Nosferatu"
+    end
+    return "Generic"
+end
+
+-- 6. SAFE SKILL CASTER
+local function castSkillRemote(remoteName, ...)
+    pcall(function()
+        local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") or game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+        if remotes then
+            local remote = remotes:FindFirstChild(remoteName)
+            if remote and remote:IsA("RemoteEvent") then
+                remote:FireServer(...)
+            end
+        end
+    end)
+end
+
+-- 7. WIKI PLAYSTYLE SKILL MATRICES
+local function handleKillerSkills(killerType, targetRoot, distance)
+    local currentTime = os.clock()
+
+    if killerType == "1x1x1x1" then
+        if distance > 20 and distance < 60 and (currentTime - COOLDOWNS.SkillA > 10) then
+            castSkillRemote("UnstableEye", targetRoot.Position + (targetRoot.Velocity * PREDICTION_FACTOR))
+            COOLDOWNS.SkillA = currentTime
+        elseif distance <= 18 and (currentTime - COOLDOWNS.SkillB > 12) then
+            castSkillRemote("MassInfection")
+            COOLDOWNS.SkillB = currentTime
+        end
+    elseif killerType == "JohnDoe" then
+        if distance > 10 and distance < 35 and (currentTime - COOLDOWNS.SkillB > 14) then
+            castSkillRemote("CorruptEnergy", targetRoot.Position + (targetRoot.Velocity * 1.2))
+            COOLDOWNS.SkillB = currentTime
+        end
+    elseif killerType == "Noli" then
+        if distance > 15 and distance < 45 and (currentTime - COOLDOWNS.SkillA > 12) then
+            castSkillRemote("VoidTendrils", targetRoot.Position + (targetRoot.Velocity * 0.8))
+            COOLDOWNS.SkillA = currentTime
+        elseif distance <= 15 and (currentTime - COOLDOWNS.SkillB > 18) then
+            castSkillRemote("DistortionFlash")
+            COOLDOWNS.SkillB = currentTime
+        end
+    elseif killerType == "Guest666" then
+        if distance <= 25 and (currentTime - COOLDOWNS.SkillA > 15) then
+            castSkillRemote("DemonicAgony")
+            COOLDOWNS.SkillA = currentTime
+        elseif distance > 10 and distance < 30 and (currentTime - COOLDOWNS.SkillB > 10) then
+            castSkillRemote("HellfireSlam", targetRoot.Position)
+            COOLDOWNS.SkillB = currentTime
+        end
+    elseif killerType == "Nosferatu" then
+        if distance <= 12 and (currentTime - COOLDOWNS.SkillA > 8) then
+            castSkillRemote("BloodFeast")
+            COOLDOWNS.SkillA = currentTime
+        elseif distance > 15 and (currentTime - COOLDOWNS.SkillB > 16) then
+            castSkillRemote("ShadowMist")
+            COOLDOWNS.SkillB = currentTime
+        end
+    elseif killerType == "C00lkidd" then
+        if distance > 25 and (currentTime - COOLDOWNS.SkillA > 16) then
+            castSkillRemote("PizzaDelivery")
+            COOLDOWNS.SkillA = currentTime
+        elseif distance > 10 and distance <= 22 and (currentTime - COOLDOWNS.SkillB > 9) then
+            castSkillRemote("WalkspeedOverride")
+            COOLDOWNS.SkillB = currentTime
+        end
+    end
+end
+
+-- MAIN CORE RUNTIME ENGINE LOOP
+task.spawn(function()
+    while getgenv().Top1ApexEngine do
+        task.wait(0.02) -- Fast mobile-optimized polling interval
+
+        pcall(function()
+            local myChar = LocalPlayer.Character
+            if not myChar then return end
+            
+            local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+            local myHumanoid = myChar:FindFirstChildOfClass("Humanoid")
+            if not myRoot or not myHumanoid then return end
+
+            local activeKiller = getMyKillerType()
+            myHumanoid.WalkSpeed = (activeKiller == "Guest666") and 27 or 24
+
+            local targetChar = getOptimalSurvivor()
+            if targetChar and targetChar:FindFirstChild("HumanoidRootPart") then
+                local targetRoot = targetChar.HumanoidRootPart
+                local targetPos = targetRoot.Position
+                local distance = (myRoot.Position - targetPos).Magnitude
+
+                -- Direct Vector Pathing with Latency Prediction
+                local calculatedDestination = targetPos + (targetRoot.Velocity * PREDICTION_FACTOR)
+                myHumanoid:MoveTo(calculatedDestination)
+
+                -- VELOCITY ANTI-STUCK (Jumps instantly over pallets/windows if stuck)
+                if (myRoot.Position - lastPosition).Magnitude < 0.3 and distance > MELEE_HIT_RANGE then
+                    stuckDuration = stuckDuration + 0.02
+                    if stuckDuration > 0.25 then
+                        myHumanoid.Jump = true
+                        stuckDuration = 0
+                    end
+                else
+                    stuckDuration = 0
+                end
+                lastPosition = myRoot.Position
+
+                -- Combat Matrix Execution
+                executeAttack(targetRoot, distance)
+                handleKillerSkills(activeKiller, targetRoot, distance)
+                
+                if StatusUI then StatusUI.Text = "[🟢] HUNTING: " .. targetChar.Name end
+            else
+                stuckDuration = 0
+                if StatusUI then StatusUI.Text = "[🟡] WAITING FOR TARGETS" end
+            end
+        end)
+    end
+end)
